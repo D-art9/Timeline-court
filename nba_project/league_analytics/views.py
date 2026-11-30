@@ -2,6 +2,8 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny
+import logging
+import re
 from .services import (
     get_era_summaries,
     get_era_comparison,
@@ -20,7 +22,8 @@ class EraSummaryView(APIView):
             data = get_era_summaries()
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logging.getLogger(__name__).exception("League analytics request failed")
+            return Response({"error": "Request failed."}, status=status.HTTP_400_BAD_REQUEST)
 
 class EraComparisonView(APIView):
     permission_classes = [AllowAny]
@@ -37,7 +40,8 @@ class EraComparisonView(APIView):
             data = get_era_comparison(era_a, era_b)
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logging.getLogger(__name__).exception("League analytics request failed")
+            return Response({"error": "Request failed."}, status=status.HTTP_400_BAD_REQUEST)
 
 class EraRankingsView(APIView):
     permission_classes = [AllowAny]
@@ -48,7 +52,8 @@ class EraRankingsView(APIView):
             data = get_era_rankings(era_name)
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logging.getLogger(__name__).exception("League analytics request failed")
+            return Response({"error": "Request failed."}, status=status.HTTP_400_BAD_REQUEST)
 
 class EraTrendsView(APIView):
     permission_classes = [AllowAny]
@@ -58,7 +63,8 @@ class EraTrendsView(APIView):
             data = get_era_trends()
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logging.getLogger(__name__).exception("League analytics request failed")
+            return Response({"error": "Request failed."}, status=status.HTTP_400_BAD_REQUEST)
 
 class PlayerEraContextView(APIView):
     permission_classes = [AllowAny]
@@ -69,17 +75,20 @@ class PlayerEraContextView(APIView):
             data = get_player_era_context(player_id, target_era_name=target_era)
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logging.getLogger(__name__).exception("League analytics request failed")
+            return Response({"error": "Request failed."}, status=status.HTTP_400_BAD_REQUEST)
 
 
 from django.core.cache import cache
 
 class NewsArticlesView(APIView):
     permission_classes = [AllowAny]
+    throttle_scope = 'news'
 
     def get(self, request, *args, **kwargs):
-        query = request.query_params.get('q') or 'basketball'
-        cache_key = f"news_feed_{query.replace(' ', '_')}"
+        # Bound the user-controlled query: it is forwarded to the paid News API and used as a cache key.
+        query = (request.query_params.get('q') or 'basketball').strip()[:100] or 'basketball'
+        cache_key = "news_feed_" + re.sub(r'[^A-Za-z0-9]+', '_', query.lower())
         
         cached_data = cache.get(cache_key)
         if cached_data:
@@ -90,7 +99,8 @@ class NewsArticlesView(APIView):
             cache.set(cache_key, data, timeout=7200) # cache for 2 hours
             return Response(data, status=status.HTTP_200_OK)
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logging.getLogger(__name__).exception("League analytics request failed")
+            return Response({"error": "Request failed."}, status=status.HTTP_400_BAD_REQUEST)
 
 
 

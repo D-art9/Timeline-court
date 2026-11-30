@@ -1,4 +1,5 @@
 import json
+import logging
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status, permissions
@@ -8,6 +9,8 @@ from players.models import CustomTeam, Player
 from .ai_services import get_ai_matchup_explanation, get_ai_team_improvements
 from .ai_providers import get_llm_provider
 from django.core.cache import cache
+
+logger = logging.getLogger(__name__)
 
 
 class MatchupSimulationView(APIView):
@@ -30,15 +33,19 @@ class MatchupSimulationView(APIView):
             )
             
         try:
-            team_a = CustomTeam.objects.get(id=team_a_id)
-            team_b = CustomTeam.objects.get(id=team_b_id)
+            # Only the requesting user's own teams (previously any user's team ID worked).
+            team_a = CustomTeam.objects.get(id=team_a_id, user=request.user)
+            team_b = CustomTeam.objects.get(id=team_b_id, user=request.user)
             
             # Use a cache key based on the teams and simulation type
-            cache_key = f"sim_engine_{team_a_id}_{team_b_id}_{sim_type}"
+            cache_key = f"sim_engine_{team_a.id}_{team_b.id}_{sim_type}"
             simulation_result = cache.get(cache_key)
             
             if not simulation_result:
-                simulation_result = generate_matchup_analytics(team_a_id, team_b_id)
+                analytics = generate_matchup_analytics(team_a.id, team_b.id)
+                # The core simulation (team_a/team_b/predicted_winner/...) is nested under
+                # 'simulation'; lift it to the top level next to the analytics blocks.
+                simulation_result = {**analytics.pop('simulation'), **analytics}
                 
                 if sim_type == 'ml':
                     ml_prob = predict_matchup_win_prob(team_a, team_b)
@@ -98,11 +105,11 @@ class MatchupSimulationView(APIView):
             )
             
             return Response(simulation_result, status=status.HTTP_200_OK)
-        except Exception as e:
-            return Response(
-                {"error": str(e)},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        except CustomTeam.DoesNotExist:
+            return Response({"error": "One or both teams not found."}, status=status.HTTP_404_NOT_FOUND)
+        except Exception:
+            logger.exception("Matchup simulation failed")
+            return Response({"error": "Simulation failed. Please try again."}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class MatchupAIAnalystView(APIView):
@@ -111,9 +118,10 @@ class MatchupAIAnalystView(APIView):
     Expects POST request.
     """
     permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = 'ai'  # each call costs an LLM request
 
     def post(self, request, *args, **kwargs):
-        question = request.data.get('question', '').strip()
+        question = str(request.data.get('question', '')).strip()[:1000]
         team_a_id = request.data.get('team_a_id')
         team_b_id = request.data.get('team_b_id')
         player_a_id = request.data.get('player_a_id')
@@ -217,8 +225,9 @@ Write in clean, professional markdown format.
                 provider = get_llm_provider()
                 answer = provider.generate_text(prompt)
                 return Response({"answer": answer}, status=status.HTTP_200_OK)
-            except Exception as e:
-                return Response({"error": f"Failed to generate era response: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+            except Exception:
+                logger.exception("Era AI response failed")
+                return Response({"error": "Failed to generate era response."}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(
             {"error": "Invalid request. Please provide either (team_a_id and team_b_id), (team_a_id and an improvement question), (player_a_id and player_b_id), or a historical era-related question."},
@@ -245,8 +254,8 @@ class MLMatchupSimulationView(APIView):
             )
             
         try:
-            team_a = CustomTeam.objects.get(id=team_a_id)
-            team_b = CustomTeam.objects.get(id=team_b_id)
+            team_a = CustomTeam.objects.get(id=team_a_id, user=request.user)
+            team_b = CustomTeam.objects.get(id=team_b_id, user=request.user)
             
             result = predict_matchup_win_prob(team_a, team_b)
             return Response(result, status=status.HTTP_200_OK)
@@ -255,9 +264,7 @@ class MLMatchupSimulationView(APIView):
                 {"error": "One or both teams do not exist."},
                 status=status.HTTP_404_NOT_FOUND
             )
-        except Exception as e:
-            return Response(
-                {"error": str(e)},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        except Exception:
+            logger.exception("ML simulation failed")
+            return Response({"error": "Simulation failed. Please try again."}, status=status.HTTP_400_BAD_REQUEST)
 

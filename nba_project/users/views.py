@@ -11,6 +11,7 @@ class RegisterView(generics.CreateAPIView):
     """
     queryset = User.objects.all()
     permission_classes = [AllowAny]
+    throttle_scope = 'auth'
     serializer_class = RegisterSerializer
 
 
@@ -23,3 +24,15 @@ class UserProfileView(APIView):
     def get(self, request, *args, **kwargs):
         serializer = UserProfileSerializer(request.user)
         return Response(serializer.data)
+
+
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+
+
+class ThrottledTokenObtainPairView(TokenObtainPairView):
+    """Login endpoint with a per-IP rate limit to slow down password guessing."""
+    throttle_scope = 'auth'
+
+
+class ThrottledTokenRefreshView(TokenRefreshView):
+    throttle_scope = 'auth'

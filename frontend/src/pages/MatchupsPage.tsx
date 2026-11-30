@@ -296,13 +296,26 @@ export const MatchupsPage: React.FC = () => {
       clearInterval(intervalId);
       setSimProgress(100);
 
-      const isAWinner = res.winner === teamA!.name || res.score_a > res.score_b;
+      // The API returns probabilities as 0-1 fractions; the offline fallback uses 0-100.
+      const toPct = (p: number | undefined, fallback: number) =>
+        typeof p === 'number' ? Math.round((p <= 1 ? p * 100 : p) * 10) / 10 : fallback;
+      const isAWinner = res.winner
+        ? res.winner === teamA!.name
+        : res.score_a > res.score_b;
+      // Keep the shown score consistent with the predicted winner.
+      if (isAWinner !== (res.score_a > res.score_b)) {
+        [res.score_a, res.score_b] = [res.score_b, res.score_a];
+      }
       const winnerName = isAWinner ? teamA!.name : teamB!.name;
       const loserName = isAWinner ? teamB!.name : teamA!.name;
 
       let mvpObj = players[0];
       if (res.mvp) {
         const found = players.find(p => p.id === (typeof res.mvp === 'object' ? res.mvp.id : res.mvp));
+        if (found) mvpObj = found;
+      } else if (typeof res.mvp_player === 'string') {
+        // API format: "Player Name (Team) - Score: 88.8"
+        const found = players.find(p => res.mvp_player.startsWith(p.name));
         if (found) mvpObj = found;
       }
 
@@ -334,7 +347,7 @@ export const MatchupsPage: React.FC = () => {
             loser: loserName,
             scoreA: res.score_a,
             scoreB: res.score_b,
-            probability: isAWinner ? (res.probability_a || 58) : (res.probability_b || 42),
+            probability: isAWinner ? toPct(res.probability_a, 58) : toPct(res.probability_b, 42),
             mvp: mvpObj,
             log: commentary,
             positionBattles: res.position_battles
@@ -356,7 +369,7 @@ export const MatchupsPage: React.FC = () => {
         scoreA: res.score_a,
         scoreB: res.score_b,
         winner: winnerName,
-        probability: isAWinner ? (res.probability_a || 58) : (res.probability_b || 42),
+        probability: isAWinner ? toPct(res.probability_a, 58) : toPct(res.probability_b, 42),
         engineMode,
         timestamp: new Date().toLocaleDateString()
       };
