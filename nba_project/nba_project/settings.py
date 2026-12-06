@@ -75,7 +75,13 @@ MIDDLEWARE = [
 ]
 
 CORS_ALLOW_ALL_ORIGINS = os.environ.get('CORS_ALLOW_ALL_ORIGINS', 'False').lower() in ['true', '1', 't', 'y', 'yes']
-CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS', 'https://timeline-court.vercel.app,http://localhost:3000,http://localhost:5173').split(',') if o.strip()]
+# The production frontend is always allowed. Extra origins come from CORS_ALLOWED_ORIGINS;
+# stray quotes, spaces and trailing slashes in that value are tolerated (they silently break CORS otherwise).
+_DEFAULT_ORIGINS = ['https://timeline-court.vercel.app', 'http://localhost:3000', 'http://localhost:5173']
+_env_origins = [o.strip().strip('"\'').rstrip('/') for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',')]
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys(_DEFAULT_ORIGINS + [o for o in _env_origins if '://' in o]))
+# Vercel preview deployments of this project (timeline-court-*.vercel.app).
+CORS_ALLOWED_ORIGIN_REGEXES = [r'^https://timeline-court(-[a-z0-9-]+)?\.vercel\.app$']
 CORS_ALLOW_CREDENTIALS = True
 
 
