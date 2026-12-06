@@ -17,33 +17,11 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
     audio.loop = true;
     audio.volume = 0.25; // comfortable background lobby music level
     audioRef.current = audio;
-
-    // Browser autoplay bypass: start playing on first user click anywhere on page
-    const handleFirstUserInteraction = () => {
-      if (audioRef.current) {
-        audioRef.current.play()
-          .then(() => {
-            setIsPlaying(true);
-          })
-          .catch(err => {
-            console.log("Autoplay blocked, waiting for explicit user interaction.", err);
-          });
-      }
-      // Remove listeners once interaction starts
-      window.removeEventListener('click', handleFirstUserInteraction);
-      window.removeEventListener('keydown', handleFirstUserInteraction);
-    };
-
-    window.addEventListener('click', handleFirstUserInteraction);
-    window.addEventListener('keydown', handleFirstUserInteraction);
+    // Music is off by default and only starts when the visitor presses the music button.
 
     return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-        audioRef.current = null;
-      }
-      window.removeEventListener('click', handleFirstUserInteraction);
-      window.removeEventListener('keydown', handleFirstUserInteraction);
+      audio.pause();
+      audioRef.current = null;
     };
   }, [audioUrl]);
 
