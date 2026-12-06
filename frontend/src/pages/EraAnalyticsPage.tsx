@@ -38,9 +38,9 @@ const CLUSTER_DEFS: Record<number, { name: string; color: string; bg: string; de
 };
 
 const ERA_DEFS: Record<string, { color: string; label: string }> = {
-  'Early Modern':    { color: '#94A3B8', label: '2000–2004' },
-  'Pace Transition': { color: '#38BDF8', label: '2005–2012' },
-  'Three-Point Era': { color: '#C084FC', label: '2013–2020' },
+  'Early Modern':    { color: '#94A3B8', label: '1996–2004' },
+  'Pace Transition': { color: '#38BDF8', label: '2004–2012' },
+  'Three-Point Era': { color: '#C084FC', label: '2012–2025' },
 };
 
 // Cluster background ellipses [cx, cy, rx, ry] in normalised coords

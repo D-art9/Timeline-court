@@ -60,7 +60,7 @@ class PlayerSerializer(serializers.ModelSerializer):
 
 
     def get_jersey_number(self, obj):
-        return (obj.player_id % 98) + 1
+        return int(obj.jersey_number) if obj.jersey_number.isdigit() else None
 
     def get_jerseyNumber(self, obj):
         return self.get_jersey_number(obj)

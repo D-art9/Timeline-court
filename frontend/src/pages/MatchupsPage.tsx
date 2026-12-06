@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { players } from '../data/players';
 import type { Player } from '../data/players';
 import { api } from '../data/api';
 import { createPortal } from 'react-dom';
@@ -11,28 +10,25 @@ interface SavedTeam {
   roster: Record<string, Player | null>;
 }
 
-const PRESET_TEAMS: SavedTeam[] = [
+// Ready-made lineups, resolved against the real player database once it loads.
+const PRESET_SPECS: Array<{ name: string; roster: Record<string, string> }> = [
   {
-    name: '1996 Chicago Bulls',
-    roster: {
-      PG: players.find(p => p.id === 'robertson-62') || null,
-      SG: players.find(p => p.id === 'mj-96') || null,
-      SF: players.find(p => p.id === 'bird-86') || null,
-      PF: players.find(p => p.id === 'duncan-03') || null,
-      C: players.find(p => p.id === 'hakeem-94') || null,
-    }
+    name: "'90s Legends",
+    roster: { PG: 'Gary Payton', SG: 'Michael Jordan', SF: 'Scottie Pippen', PF: 'Karl Malone', C: 'Hakeem Olajuwon' },
   },
   {
-    name: '2017 Golden State Warriors',
-    roster: {
-      PG: players.find(p => p.id === 'curry-16') || null,
-      SG: players.find(p => p.id === 'kobe-08') || null,
-      SF: players.find(p => p.id === 'durant-14') || null,
-      PF: players.find(p => p.id === 'giannis-20') || null,
-      C: players.find(p => p.id === 'jokic-24') || null,
-    }
-  }
+    name: 'Modern Superteam',
+    roster: { PG: 'Stephen Curry', SG: 'Klay Thompson', SF: 'Kevin Durant', PF: 'Giannis Antetokounmpo', C: 'Nikola Jokić' },
+  },
 ];
+
+const buildPresets = (dbPlayers: Player[]): SavedTeam[] =>
+  PRESET_SPECS.map(spec => ({
+    name: spec.name,
+    roster: Object.fromEntries(
+      Object.entries(spec.roster).map(([pos, name]) => [pos, dbPlayers.find(p => p.name === name) || null]),
+    ),
+  })).filter(t => Object.values(t.roster).every(Boolean));
 
 const generatePlayByPlay = (
   teamAName: string,
@@ -72,7 +68,8 @@ const positionCoordinates: Record<string, { top: string; left: string }> = {
   C: { top: '25%', left: '50%' }
 };
 
-const getRealNbaId = (id: string): string => {
+const getRealNbaId = (rawId: string | number): string => {
+  const id = String(rawId);
   const clean = id.toLowerCase();
   if (clean.includes('mj') || clean.includes('jordan')) return '893';
   if (clean.includes('lebron') || clean.includes('james')) return '2544';
@@ -133,7 +130,7 @@ const PlayerNode = ({
   onClick: () => void 
 }) => {
   const headshotUrl = player 
-    ? `https://cdn.nba.com/headshots/nba/latest/1040x760/${getRealNbaId(player.id)}.png`
+    ? ((player as any).avatarUrl || `https://cdn.nba.com/headshots/nba/latest/1040x760/${getRealNbaId(player.id)}.png`)
     : '';
 
   return (
@@ -197,8 +194,9 @@ const PlayerNode = ({
 
 export const MatchupsPage: React.FC = () => {
   const [userTeams, setUserTeams] = useState<SavedTeam[]>([]);
-  const [teamA, setTeamA] = useState<SavedTeam | null>(PRESET_TEAMS[0]);
-  const [teamB, setTeamB] = useState<SavedTeam | null>(PRESET_TEAMS[1]);
+  const [presetTeams, setPresetTeams] = useState<SavedTeam[]>([]);
+  const [teamA, setTeamA] = useState<SavedTeam | null>(null);
+  const [teamB, setTeamB] = useState<SavedTeam | null>(null);
   const [engineMode, setEngineMode] = useState<'statistical' | 'ml'>('statistical');
   const [isSimulating, setIsSimulating] = useState(false);
   const [simProgress, setSimProgress] = useState(0);
@@ -222,6 +220,12 @@ export const MatchupsPage: React.FC = () => {
   const loadData = async () => {
     try {
       const dbPlayers = await api.getPlayers();
+      const presets = buildPresets(dbPlayers);
+      setPresetTeams(presets);
+      if (presets.length === 2) {
+        setTeamA(prev => prev ?? presets[0]);
+        setTeamB(prev => prev ?? presets[1]);
+      }
       const dbTeams = await api.getTeams();
       if (Array.isArray(dbTeams)) {
         const mapped = dbTeams.map((t: any) => {
@@ -230,14 +234,14 @@ export const MatchupsPage: React.FC = () => {
             const roster: Record<string, Player | null> = { PG: null, SG: null, SF: null, PF: null, C: null };
             playersList.forEach((tp: any) => {
               const pId = typeof tp.player === 'object' ? tp.player.id : tp.player;
-              const found = dbPlayers.find(p => String(p.id) === String(pId)) || players.find(p => String(p.id) === String(pId));
+              const found = dbPlayers.find(p => String(p.id) === String(pId));
               if (found) {
                 roster[tp.lineup_position as 'PG' | 'SG' | 'SF' | 'PF' | 'C'] = found;
               }
             });
             return { id: t.id, name: t.name, roster };
           }
-          return t;
+          return t; // lineup kept on this device (guest)
         });
         setUserTeams(mapped);
       }
@@ -250,7 +254,7 @@ export const MatchupsPage: React.FC = () => {
     loadData();
   }, []);
 
-  const allAvailableTeams = [...PRESET_TEAMS, ...userTeams];
+  const allAvailableTeams = [...presetTeams, ...userTeams];
 
   const handleSelectTeam = (team: SavedTeam) => {
     if (activeSelectionPanel === 'A') {
@@ -288,10 +292,7 @@ export const MatchupsPage: React.FC = () => {
 
   const completeSimulation = async (intervalId: any) => {
     try {
-      const idA = (teamA as any).id || teamA!.name;
-      const idB = (teamB as any).id || teamB!.name;
-
-      const res = await api.simulateMatchup(idA, idB, engineMode === 'ml' ? 'ml' : 'rule_based');
+      const res = await api.simulateMatchup(teamA!, teamB!, engineMode === 'ml' ? 'ml' : 'rule_based');
       
       clearInterval(intervalId);
       setSimProgress(100);
@@ -309,13 +310,11 @@ export const MatchupsPage: React.FC = () => {
       const winnerName = isAWinner ? teamA!.name : teamB!.name;
       const loserName = isAWinner ? teamB!.name : teamA!.name;
 
-      let mvpObj = players[0];
-      if (res.mvp) {
-        const found = players.find(p => p.id === (typeof res.mvp === 'object' ? res.mvp.id : res.mvp));
-        if (found) mvpObj = found;
-      } else if (typeof res.mvp_player === 'string') {
+      const lineupPlayers = [...Object.values(teamA!.roster), ...Object.values(teamB!.roster)].filter(Boolean) as Player[];
+      let mvpObj = lineupPlayers[0];
+      if (typeof res.mvp_player === 'string') {
         // API format: "Player Name (Team) - Score: 88.8"
-        const found = players.find(p => res.mvp_player.startsWith(p.name));
+        const found = lineupPlayers.find(p => res.mvp_player.startsWith(p.name));
         if (found) mvpObj = found;
       }
 
@@ -382,9 +381,11 @@ export const MatchupsPage: React.FC = () => {
       }
       localStorage.setItem('nba_simulation_logs', JSON.stringify([simulationRecord, ...logs]));
 
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
-      alert('Error connecting simulation API.');
+      clearInterval(intervalId);
+      setSimProgress(0);
+      alert(`Simulation failed: ${e?.message || 'the server is unavailable'}. If the server was asleep, try again in a minute.`);
       setIsSimulating(false);
     }
   };
@@ -796,7 +797,7 @@ export const MatchupsPage: React.FC = () => {
                   {inspectPlayer.era}
                 </span>
                 <h3 className="text-2xl font-black text-white leading-tight mt-1">{inspectPlayer.name}</h3>
-                <p className="text-xs text-zinc-400">Position: {inspectPlayer.id.split('-')[1]?.toUpperCase() || 'PLAYER'}</p>
+                <p className="text-xs text-zinc-400">Position: {(inspectPlayer as any).position || 'PLAYER'}</p>
               </div>
             </div>
 

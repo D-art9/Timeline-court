@@ -6,7 +6,7 @@ Build cross-era NBA fantasy lineups and simulate head-to-head matchups, adjusted
 
 ## Features
 
-- **Team Builder**: pick a 5-man lineup (PG, SG, SF, PF, C) from players across NBA history and save it to your account.
+- **Team Builder**: pick a 5-man lineup (PG, SG, SF, PF, C) from 321 players across 29 seasons (1996-97 to 2024-25) and save it to your account, or keep it on your device as a guest.
 - **Matchup Simulator**: two engines.
   - *Rule-based*: offensive/defensive scores built from peak-season stats.
   - *ML*: a PyTorch model that represents each player as a 12-dimensional embedding vector and predicts win probability.
@@ -35,7 +35,8 @@ nba_project/
   league_analytics/       era summaries, comparisons, trends, news
   users/                  register / login (JWT) / profile
   ml/                     embeddings, feature builder, model weights
-  data/nba_player_dataset.csv
+  data/nba_player_dataset.csv   321 players, 1996-97 to 2024-25 (scripts/build_dataset.py, from stats.nba.com)
+  scripts/                      dataset + embedding builders (dev-only, need nba_api)
 ```
 
 ## Run locally
@@ -84,6 +85,7 @@ npm run dev
 | GET | `/api/players/`, `/api/players/<id>/`, `/api/players/search/?q=` | public |
 | GET/POST | `/api/players/teams/`; GET/DELETE `/api/players/teams/<id>/` | JWT (own teams only) |
 | POST | `/api/matchups/simulate/` (`simulation_type`: `ml` or `rule_based`), `/api/matchups/ml/simulate/` | JWT (own teams only) |
+| POST | `/api/matchups/guest/simulate/` (two unsaved rosters; same engines, nothing saved) | public, 30/min |
 | POST | `/api/matchups/ai/analyze/` | JWT, 15/hour |
 | GET | `/api/eras/`, `/api/eras/compare/`, `/api/eras/rankings/`, `/api/eras/trends/`, `/api/players/<id>/era-context/`, `/api/news/` | public |
 

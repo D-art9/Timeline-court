@@ -202,6 +202,7 @@ REST_FRAMEWORK = {
         'auth': '10/min',
         'ai': '15/hour',
         'news': '30/min',
+        'guest_sim': '30/min',
     },
 }
 

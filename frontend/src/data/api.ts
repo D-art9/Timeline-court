@@ -78,7 +78,14 @@ async function request(path: string, options: RequestInit = {}): Promise<any> {
     }
 
     if (!response.ok) {
-      throw new Error(`API Error: ${response.status} ${response.statusText}`);
+      let message = `Server error (${response.status})`;
+      try {
+        const body = await response.json();
+        const first = body.detail || body.error || Object.values(body).flat()[0];
+        if (first) message = String(first);
+      } catch (_) {}
+      if (response.status === 401 && path.includes('/login/')) message = 'Wrong username or password.';
+      throw new Error(message);
     }
 
     // Handle empty responses
@@ -95,34 +102,19 @@ async function request(path: string, options: RequestInit = {}): Promise<any> {
 export const api = {
   // Authentication
   async register(body: any) {
-    try {
-      return await request('/api/users/register/', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-    } catch (err) {
-      console.warn("Backend offline. Simulating profile registration (demo mode).", err);
-      return { username: body.username, email: body.email };
-    }
+    return await request('/api/users/register/', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
 
   async login(body: any): Promise<TokenResponse> {
-    try {
-      const tokens = await request('/api/users/login/', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-      setTokens(tokens.access, tokens.refresh);
-      return tokens;
-    } catch (err) {
-      console.warn("Backend offline. Simulating analyst login (demo mode).", err);
-      const mockTokens = {
-        access: 'mock-access-token-' + Math.random().toString(),
-        refresh: 'mock-refresh-token-' + Math.random().toString()
-      };
-      setTokens(mockTokens.access, mockTokens.refresh);
-      return mockTokens;
-    }
+    const tokens = await request('/api/users/login/', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    setTokens(tokens.access, tokens.refresh);
+    return tokens;
   },
 
   async getProfile() {
@@ -132,7 +124,16 @@ export const api = {
   // Players
   async getPlayers(): Promise<Player[]> {
     try {
-      const playersList = await request('/api/players/');
+      let playersList: any;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          playersList = await request('/api/players/');
+          break;
+        } catch (e) {
+          if (attempt >= 3) throw e; // free Render instances take ~1 minute to wake up
+          await new Promise(r => setTimeout(r, 15000));
+        }
+      }
       cachedDbPlayers = playersList;
       localStorage.setItem('nba_cached_players', JSON.stringify(playersList));
       return playersList;
@@ -172,6 +173,7 @@ export const api = {
   // Teams (Roster Management)
   async getTeams(): Promise<any[]> {
     try {
+      if (!getAccessToken()) throw new Error('guest'); // guests keep lineups on this device
       return await request('/api/players/teams/');
     } catch {
       const stored = localStorage.getItem('nba_legacy_teams');
@@ -188,8 +190,9 @@ export const api = {
           team_players: playersList,
         }),
       });
-    } catch {
-      // Offline fallback saving
+    } catch (err) {
+      // Logged-in users see the real error. Guests keep their lineups on this device.
+      if (getAccessToken()) throw err;
       const stored = localStorage.getItem('nba_legacy_teams');
       let teams = stored ? JSON.parse(stored) : [];
       const roster: any = {};
@@ -199,10 +202,10 @@ export const api = {
                       mockPlayers.find(p => p.name.toLowerCase() === String(item.player).toLowerCase() || p.id === item.player);
         roster[item.lineup_position] = found || null;
       });
-      const newTeam = { name, roster };
+      const newTeam = { id: `local-${Date.now()}`, name, roster };
       teams = [newTeam, ...teams.filter((t: any) => t.name !== name)];
       localStorage.setItem('nba_legacy_teams', JSON.stringify(teams));
-      return { id: Math.random().toString(), name, team_players: playersList };
+      return { ...newTeam, team_players: playersList, local: true };
     }
   },
 
@@ -223,55 +226,31 @@ export const api = {
   },
 
   // Matchups Simulator
-  async simulateMatchup(teamAId: string, teamBId: string, simType: 'rule_based' | 'ml') {
-    try {
+  // Saved teams (numeric IDs, logged in) use the authenticated engine. Anything else (guests,
+  // lineups stored on this device) is sent as two rosters to the guest endpoint, which runs the
+  // same engine without saving. Errors are thrown to the caller, never replaced with made-up scores.
+  async simulateMatchup(
+    teamA: { id?: any; name: string; roster: Record<string, any> },
+    teamB: { id?: any; name: string; roster: Record<string, any> },
+    simType: 'rule_based' | 'ml',
+  ) {
+    const isSaved = (t: any) => /^\d+$/.test(String(t.id ?? ''));
+    if (getAccessToken() && isSaved(teamA) && isSaved(teamB)) {
       return await request('/api/matchups/simulate/', {
         method: 'POST',
-        body: JSON.stringify({
-          team_a: teamAId,
-          team_b: teamBId,
-          simulation_type: simType,
-        }),
+        body: JSON.stringify({ team_a: teamA.id, team_b: teamB.id, simulation_type: simType }),
       });
-    } catch {
-      // Offline fallback logic
-      const stored = localStorage.getItem('nba_legacy_teams');
-      const teams = stored ? JSON.parse(stored) : [];
-      const tA = teams.find((t: any) => t.id === teamAId || t.name === teamAId);
-      const tB = teams.find((t: any) => t.id === teamBId || t.name === teamBId);
-      
-      const getTeamPPG = (t: any) => {
-        if (!t) return 100;
-        const roster = Object.values(t.roster).filter(Boolean) as Player[];
-        if (roster.length === 0) return 100;
-        return roster.reduce((sum, p) => sum + p.ppg, 0);
-      };
-
-      const ppgA = getTeamPPG(tA);
-      const ppgB = getTeamPPG(tB);
-      const total = ppgA + ppgB;
-      const probA = Math.round((ppgA / total) * 100);
-
-      const scoreA = 100 + Math.floor(Math.random() * 20);
-      const scoreB = 100 + Math.floor(Math.random() * 20);
-
-      return {
-        winner: probA >= 50 ? (tA?.name || 'Team A') : (tB?.name || 'Team B'),
-        probability_a: probA,
-        probability_b: 100 - probA,
-        score_a: scoreA,
-        score_b: scoreB,
-        ratings: { team_a: 94.2, team_b: 92.8 },
-        mvp: mockPlayers[0],
-        position_battles: [
-          { position: 'PG', winner: 'Team A', details: 'Superior volume range' },
-          { position: 'SG', winner: 'Team A', details: 'Midrange dominance' },
-          { position: 'SF', winner: 'Team B', details: 'Transition efficiency' },
-          { position: 'PF', winner: 'Team B', details: 'Rebounding superiority' },
-          { position: 'C', winner: 'Team A', details: 'Rim defense dominance' },
-        ],
-      };
     }
+    const toRoster = (t: any) =>
+      Object.fromEntries(Object.entries(t.roster || {}).map(([pos, p]: [string, any]) => [pos, p?.id]));
+    return await request('/api/matchups/guest/simulate/', {
+      method: 'POST',
+      body: JSON.stringify({
+        simulation_type: simType,
+        team_a: { name: teamA.name, roster: toRoster(teamA) },
+        team_b: { name: teamB.name, roster: toRoster(teamB) },
+      }),
+    });
   },
 
   // AI Analyst Chat

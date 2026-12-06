@@ -9,8 +9,58 @@ from players.models import CustomTeam, Player
 from .ai_services import get_ai_matchup_explanation, get_ai_team_improvements
 from .ai_providers import get_llm_provider
 from django.core.cache import cache
+from django.db import transaction
+from django.contrib.auth.models import User
+from ml.prediction_service import predict_matchup_win_prob
 
 logger = logging.getLogger(__name__)
+
+
+def compute_simulation(team_a, team_b, sim_type):
+    """Run the rule-based (and optionally ML) engine for two CustomTeam objects."""
+    analytics = generate_matchup_analytics(team_a.id, team_b.id)
+    # The core simulation (team_a/team_b/predicted_winner/...) is nested under
+    # 'simulation'; lift it to the top level next to the analytics blocks.
+    simulation_result = {**analytics.pop('simulation'), **analytics}
+    
+    if sim_type == 'ml':
+        ml_prob = predict_matchup_win_prob(team_a, team_b)
+        prob_a = ml_prob['team_a_win_probability']
+        prob_b = ml_prob['team_b_win_probability']
+        
+        simulation_result['team_a']['win_probability'] = prob_a
+        simulation_result['team_b']['win_probability'] = prob_b
+        
+        if prob_a > prob_b:
+            simulation_result['predicted_winner'] = team_a.name
+        elif prob_b > prob_a:
+            simulation_result['predicted_winner'] = team_b.name
+        else:
+            simulation_result['predicted_winner'] = 'Tie'
+    
+    # Map to requested frontend keys at root level
+    rating_a = simulation_result.get('team_a', {}).get('rating', 100.0)
+    rating_b = simulation_result.get('team_b', {}).get('rating', 100.0)
+    total = rating_a + rating_b
+    score_a = round(90 + (rating_a / total) * 35)
+    score_b = round(90 + (rating_b / total) * 35)
+
+    predicted_winner = simulation_result['predicted_winner']
+
+    # Keep existing structure but add root-level aliases
+    simulation_result['winner'] = predicted_winner
+    simulation_result['probability_a'] = simulation_result['team_a']['win_probability']
+    simulation_result['probability_b'] = simulation_result['team_b']['win_probability']
+    simulation_result['score_a'] = score_a
+    simulation_result['score_b'] = score_b
+    simulation_result['ratings'] = {
+        'team_a': rating_a,
+        'team_b': rating_b
+    }
+    simulation_result['mvp player'] = simulation_result['best_player']
+    simulation_result['mvp_player'] = simulation_result['best_player']
+    simulation_result['position_battles'] = simulation_result['position_matchups']
+    return simulation_result
 
 
 class MatchupSimulationView(APIView):
@@ -40,54 +90,12 @@ class MatchupSimulationView(APIView):
             # Use a cache key based on the teams and simulation type
             cache_key = f"sim_engine_{team_a.id}_{team_b.id}_{sim_type}"
             simulation_result = cache.get(cache_key)
-            
+
             if not simulation_result:
-                analytics = generate_matchup_analytics(team_a.id, team_b.id)
-                # The core simulation (team_a/team_b/predicted_winner/...) is nested under
-                # 'simulation'; lift it to the top level next to the analytics blocks.
-                simulation_result = {**analytics.pop('simulation'), **analytics}
-                
-                if sim_type == 'ml':
-                    ml_prob = predict_matchup_win_prob(team_a, team_b)
-                    prob_a = ml_prob['team_a_win_probability']
-                    prob_b = ml_prob['team_b_win_probability']
-                    
-                    simulation_result['team_a']['win_probability'] = prob_a
-                    simulation_result['team_b']['win_probability'] = prob_b
-                    
-                    if prob_a > prob_b:
-                        simulation_result['predicted_winner'] = team_a.name
-                    elif prob_b > prob_a:
-                        simulation_result['predicted_winner'] = team_b.name
-                    else:
-                        simulation_result['predicted_winner'] = 'Tie'
-                
-                # Map to requested frontend keys at root level
-                rating_a = simulation_result.get('team_a', {}).get('rating', 100.0)
-                rating_b = simulation_result.get('team_b', {}).get('rating', 100.0)
-                total = rating_a + rating_b
-                score_a = round(90 + (rating_a / total) * 35)
-                score_b = round(90 + (rating_b / total) * 35)
-
-                predicted_winner = simulation_result['predicted_winner']
-
-                # Keep existing structure but add root-level aliases
-                simulation_result['winner'] = predicted_winner
-                simulation_result['probability_a'] = simulation_result['team_a']['win_probability']
-                simulation_result['probability_b'] = simulation_result['team_b']['win_probability']
-                simulation_result['score_a'] = score_a
-                simulation_result['score_b'] = score_b
-                simulation_result['ratings'] = {
-                    'team_a': rating_a,
-                    'team_b': rating_b
-                }
-                simulation_result['mvp player'] = simulation_result['best_player']
-                simulation_result['mvp_player'] = simulation_result['best_player']
-                simulation_result['position_battles'] = simulation_result['position_matchups']
-                
+                simulation_result = compute_simulation(team_a, team_b, sim_type)
                 # Cache the compiled dictionary indefinitely
                 cache.set(cache_key, simulation_result, timeout=None)
-            
+
             # Retrieve winner name and win prob from cached result
             predicted_winner = simulation_result['winner']
             if predicted_winner == team_a.name:
@@ -234,7 +242,6 @@ Write in clean, professional markdown format.
             status=status.HTTP_400_BAD_REQUEST
         )
 
-from ml.prediction_service import predict_matchup_win_prob
 
 class MLMatchupSimulationView(APIView):
     """
@@ -268,3 +275,59 @@ class MLMatchupSimulationView(APIView):
             logger.exception("ML simulation failed")
             return Response({"error": "Simulation failed. Please try again."}, status=status.HTTP_400_BAD_REQUEST)
 
+
+
+LINEUP_POSITIONS = ('PG', 'SG', 'SF', 'PF', 'C')
+
+
+class GuestSimulationView(APIView):
+    """
+    Simulate two unsaved lineups, so visitors can try the app without an account.
+    Body: {"team_a": {"name": str, "roster": {"PG": <player pk>, ...}}, "team_b": {...},
+           "simulation_type": "ml"|"rule_based"}
+    The lineups are built as temporary teams inside a transaction that is always rolled
+    back, so the same engines run and nothing is saved.
+    """
+    permission_classes = [permissions.AllowAny]
+    throttle_scope = 'guest_sim'
+
+    def post(self, request, *args, **kwargs):
+        sim_type = str(request.data.get('simulation_type', 'rule_based')).lower()
+        if sim_type not in ('ml', 'rule_based'):
+            sim_type = 'rule_based'
+        teams = []
+        for key in ('team_a', 'team_b'):
+            spec = request.data.get(key) or {}
+            roster = spec.get('roster') or {}
+            try:
+                ids = {pos: int(roster[pos]) for pos in LINEUP_POSITIONS}
+            except (KeyError, TypeError, ValueError):
+                return Response({"error": "Each team needs a player for PG, SG, SF, PF and C."},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if len(set(ids.values())) != 5:
+                return Response({"error": "A player can only appear once per team."}, status=status.HTTP_400_BAD_REQUEST)
+            name = str(spec.get('name') or ('Team A' if key == 'team_a' else 'Team B'))[:60]
+            teams.append((name, ids))
+        if teams[0][0] == teams[1][0]:
+            teams[1] = (teams[1][0] + ' (2)', teams[1][1])
+
+        players = Player.objects.in_bulk([pid for _, ids in teams for pid in ids.values()])
+        if len(players) != len({pid for _, ids in teams for pid in ids.values()}):
+            return Response({"error": "Unknown player in lineup."}, status=status.HTTP_400_BAD_REQUEST)
+
+        result = None
+        try:
+            with transaction.atomic():
+                owner, _ = User.objects.get_or_create(username='__guest_simulator__', defaults={'is_active': False})
+                built = []
+                for name, ids in teams:
+                    team = CustomTeam.objects.create(user=owner, name=name)
+                    for pos, pid in ids.items():
+                        team.team_players.create(player=players[pid], lineup_position=pos)
+                    built.append(team)
+                result = compute_simulation(built[0], built[1], sim_type)
+                transaction.set_rollback(True)
+        except Exception:
+            logger.exception("Guest simulation failed")
+            return Response({"error": "Simulation failed. Please try again."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_200_OK)

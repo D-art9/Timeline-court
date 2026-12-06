@@ -114,12 +114,13 @@ export const TeamBuilderPage: React.FC = () => {
       }));
 
     try {
-      await api.saveTeam(teamName, teamPlayersPayload);
-      alert('Team saved successfully!');
+      const saved: any = await api.saveTeam(teamName, teamPlayersPayload);
+      alert(saved?.local
+        ? 'Lineup saved on this device. Create a free profile to keep it in your account.'
+        : 'Team saved successfully!');
       loadData();
-    } catch (e) {
-      alert('Error saving team to API. Roster saved locally.');
-      loadData();
+    } catch (e: any) {
+      alert(`Could not save team: ${e?.message || 'server unavailable'}`);
     }
   };
 
@@ -218,7 +219,9 @@ export const TeamBuilderPage: React.FC = () => {
                         {/* Micro-avatar with pulsing outline matching team color */}
                         <div className={`h-16 w-16 md:h-18 md:w-18 rounded-full border-2 bg-zinc-950 flex items-center justify-center overflow-hidden transition-all duration-300 ${glow} relative`}>
                           <span className="absolute top-0.5 right-1.5 text-[8px] font-black text-[#06B6D4]">{slot.position}</span>
-                          <span className="absolute bottom-0.5 left-1.5 text-[8px] font-black text-zinc-500">#23</span> {/* Simulated jersey */}
+                          {(assigned as any).jerseyNumber != null && (
+                            <span className="absolute bottom-0.5 left-1.5 text-[8px] font-black text-zinc-500">#{(assigned as any).jerseyNumber}</span>
+                          )}
                           <div className="text-lg font-black text-zinc-650 select-none">{assigned.headshot}</div>
                           {/* Remove button on hover */}
                           <button

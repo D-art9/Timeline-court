@@ -14,6 +14,9 @@ class Player(models.Model):
 
     birth_date = models.DateField(null=True, blank=True)
 
+    # Most recent jersey number, from the NBA player index. Blank if unknown.
+    jersey_number = models.CharField(max_length=4, blank=True, default='')
+
     def __str__(self):
         return self.player_name
 
@@ -123,4 +126,4 @@ class TeamPlayer(models.Model):
         unique_together = ('team', 'lineup_position')
 
     def __str__(self):
-        return f"{self.team.name} - {self.lineup_position}: {self.player.player_name}"
+        return f"{self.team.name} - {self.lineup_position}: {self.player.player_name}"

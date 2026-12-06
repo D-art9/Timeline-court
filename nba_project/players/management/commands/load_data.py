@@ -46,31 +46,37 @@ class Command(BaseCommand):
             except ValueError:
                 return None
 
-        # Clean existing records to avoid duplication
+        # Upsert players by NBA player_id so primary keys (and the saved teams that point at
+        # them) survive a reload. Season rows have no dependants, so they are rebuilt.
         PlayerSeasonStats.objects.all().delete()
-        Player.objects.all().delete()
 
         created_players_count = 0
         created_stats_count = 0
+        seen_players = set()
 
-        with open(csv_file_path, mode='r', encoding='utf-8') as file:
+        csv_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'data', 'nba_player_dataset.csv')
+        with open(csv_path if os.path.exists(csv_path) else csv_file_path, mode='r', encoding='utf-8') as file:
             reader = csv.DictReader(file)
             for row in reader:
                 player_id = int(row['player_id'])
-                
-                # Retrieve or create Player
-                player, created = Player.objects.get_or_create(
-                    player_id=player_id,
-                    defaults={
-                        'player_name': row['player_name'],
-                        'position': row['position'],
-                        'height': parse_height(row['height']),
-                        'weight': parse_float(row['weight']),
-                        'birth_date': parse_date(row['birth_date']),
-                    }
-                )
-                if created:
-                    created_players_count += 1
+
+                defaults = {
+                    'player_name': row['player_name'],
+                    'position': row['position'],
+                    'height': parse_height(row['height']),
+                    'weight': parse_float(row['weight']),
+                    'birth_date': parse_date(row['birth_date']),
+                    'jersey_number': (row.get('jersey_number') or '').strip(),
+                }
+                if player_id in seen_players:
+                    player = Player.objects.get(player_id=player_id)
+                    # Rows are sorted by season, so the latest name/position wins.
+                    Player.objects.filter(pk=player.pk).update(**defaults)
+                else:
+                    player, created = Player.objects.update_or_create(player_id=player_id, defaults=defaults)
+                    seen_players.add(player_id)
+                    if created:
+                        created_players_count += 1
 
                 # Create PlayerSeasonStats
                 PlayerSeasonStats.objects.create(
@@ -102,5 +108,5 @@ class Command(BaseCommand):
                 created_stats_count += 1
 
         self.stdout.write(self.style.SUCCESS(
-            f'Import completed: Created {created_players_count} players and {created_stats_count} season records.'
+            f'Import completed: {len(seen_players)} players ({created_players_count} new) and {created_stats_count} season records.'
         ))

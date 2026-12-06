@@ -89,7 +89,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ setActiveTab, user
           >
             <div className="my-6 max-w-xl">
               <p className="text-base text-zinc-350 leading-relaxed">
-                Create legendary teams, simulate matchups, and discover insights across NBA history. Match up the '96 Bulls with the '17 Warriors or build a unique fantasy squad of cross-era superstars.
+                Create legendary teams, simulate matchups, and discover insights across three decades of the NBA. Put '97 Jordan against '16 Curry, or build a fantasy squad from 300+ stars across 29 seasons of real NBA data.
               </p>
             </div>
             <div className="flex items-center gap-4 mt-auto">
@@ -215,12 +215,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ setActiveTab, user
               <span className="text-[10px] uppercase tracking-widest text-[#C9082A] font-black">History</span>
               <h3 className="text-2xl font-black text-white tracking-tighter">Era Explorer</h3>
               <p className="text-xs text-zinc-400 mt-2 leading-relaxed">
-                Compare adjusted paces and rule differences between 1990s defense and modern spaces.
+                Compare pace, scoring and efficiency from the hand-check '90s to today's three-point era.
               </p>
             </div>
 
             <div className="flex justify-between items-center mt-4">
-              <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest">Decades: 1960 - Modern</span>
+              <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest">Seasons: 1996–97 to 2024–25</span>
               <span className="text-[10px] font-bold text-zinc-400 flex items-center gap-1 group-hover:text-white transition-colors">
                 Explore Eras &rarr;
               </span>
